@@ -14,3 +14,4 @@ class AgentResponse(BaseModel):
 class IsAmbiguous(BaseModel):
     is_ambiguous: bool
     clarification_question: str
+    interpreted_question: str

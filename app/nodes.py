@@ -7,6 +7,8 @@ from .database import get_connection
 from .schemas import AgentResponse, IsAmbiguous
 
 from langchain_groq import ChatGroq # type: ignore
+from langgraph.types import interrupt
+from langchain_core.messages import AIMessage, HumanMessage
 
 import sqlite3
 import sqlglot # type: ignore
@@ -96,8 +98,50 @@ def retrieve_schema(state: NLState):
         "schema": schema_text
     }
 
-def analyze_question_node(state: NLState):
+
+def rewrite_question(state: NLState):
     question = state["question"]
+    messages = state["messages"]
+
+    if not messages:
+        return {
+            "interpreted_question": question
+        }
+
+    history = "\n".join(
+        f"{message.type}: {message.content}"
+        for message in messages
+    )
+
+    prompt = f"""
+        You are a question-rewriting assistant.
+
+        Your task is to convert the user's latest question into
+        a standalone question using the conversation history.
+
+        Conversation History:
+        {history}
+
+        Latest Question:
+        {question}
+
+        Instructions:
+        - Resolve references using conversation history.
+        - Preserve the user's original intent.
+        - Do not answer the question.
+        - Do not invent missing information.
+        - If the question is already standalone, return it unchanged.
+        - Return only the rewritten question.
+    """
+
+    response = llm.invoke(prompt)
+
+    return {
+        "interpreted_question": response.content.strip()
+    }
+
+def analyze_question_node(state: NLState):
+    question = state["interpreted_question"]
 
     result = analyze_question(question)
 
@@ -106,8 +150,26 @@ def analyze_question_node(state: NLState):
         "clarification_question": result["clarification_question"]
     }
 
+def ask_clarification(state: NLState):
+    answer = interrupt({
+        "question": state["clarification_question"]
+    })
+
+    return {
+        "clarification_answer": answer
+    }
+
+def receive_clarification(state: NLState):
+    return {
+        "messages": [
+            AIMessage(content=state["clarification_question"]),
+            HumanMessage(content=state["clarification_answer"])
+        ],
+        "clarification_answer": ""
+    }
+
 def generate_sql_query(state: NLState):
-    question = state['question']
+    question = state['interpreted_question']
     schema = state['schema']
     retry_count = state["retry_count"]
     previous_error = state["error"]
@@ -116,6 +178,14 @@ def generate_sql_query(state: NLState):
         You are an expert SQL query writer.
 
         Generate a read-only SQLite query to answer the user's question.
+
+        Generate a fresh SQL query for the interpreted question.
+
+        Treat every interpreted question as an independent request.
+        Do not reuse or modify a previous SQL query.
+        Use the database schema and business rules to construct the query.
+        For ranking questions, calculate the ranking across all relevant entities
+        before applying the requested rank.
 
         Question: {question}
 
@@ -170,9 +240,15 @@ def validate_sql(state: NLState):
                     "error": "Qualified table access is not allowed"
                 }
 
+        ctes = {
+            cte.alias_or_name.lower()
+            for cte in parsed[0].find_all(exp.CTE)
+        }
+
         tables = {
             table.name.lower()
             for table in parsed[0].find_all(exp.Table)
+            if table.name.lower() not in ctes
         }
 
         if not tables.issubset(ALLOWED_TABLES):
@@ -260,7 +336,7 @@ def generate_response(state: NLState):
             "response": f"Could not generate a valid SQL query: {state['error']}"
         }
     
-    question = state["question"]
+    question = state["interpreted_question"]
     query_result = state["query_result"]
 
     prompt = f"""
@@ -295,6 +371,18 @@ def analyze_question(question):
         clarification_question: str
 
         question: {question}
+
+        Ambiguity detection rules:
+            1. Consider the original question and all previous clarifications.
+            2. Do not ask for information that the user has already provided.
+            3. Treat a clarification such as "quantity sold" as a valid criterion
+            for ranking products.
+            4. Treat yes/no answers as confirmation of the immediately preceding
+            clarification question.
+            5. Once the question has a clear entity, metric and intended operation,
+            classify it as unambiguous.
+            6. Do not repeatedly ask the user to confirm an interpretation that
+            they have already confirmed.
     """
 
     response = structured_llm_ambigious.invoke(prompt)
