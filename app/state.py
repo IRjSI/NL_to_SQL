@@ -6,6 +6,10 @@ class NLState(TypedDict):
     sql_query: str
     query_result: list[dict]
     response: str
-    error: str
-
+    
+    is_ambiguous: bool
+    clarification_question: str
+    
     retry_count: int
+
+    error: str

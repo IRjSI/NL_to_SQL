@@ -4,7 +4,7 @@ import time
 
 from .state import NLState
 from .database import get_connection
-from .schemas import AgentResponse
+from .schemas import AgentResponse, IsAmbiguous
 
 from langchain_groq import ChatGroq # type: ignore
 
@@ -31,6 +31,22 @@ structured_llm = llm.with_structured_output(
     method="json_schema",
     strict=True
 )
+
+structured_llm_ambigious = llm.with_structured_output(
+    IsAmbiguous,
+    method="json_schema",
+    strict=True
+)
+
+BUSINESS_RULES = """
+    1. Revenue = order_items.unit_price * order_items.quantity.
+    2. Use historical unit_price, not products.price, for revenue.
+    3. Exclude cancelled orders from actual revenue and customer spending.
+    4. Include pending and delivered orders unless specified otherwise.
+    5. Use LEFT JOIN when retaining unmatched records is necessary.
+    6. Use COALESCE for potentially NULL aggregate results.
+    7. Do not assume a currency symbol.
+"""
 
 def retrieve_schema(state: NLState):
     # 1. Get database connection
@@ -80,6 +96,16 @@ def retrieve_schema(state: NLState):
         "schema": schema_text
     }
 
+def analyze_question_node(state: NLState):
+    question = state["question"]
+
+    result = analyze_question(question)
+
+    return {
+        "is_ambiguous": result["is_ambiguous"],
+        "clarification_question": result["clarification_question"]
+    }
+
 def generate_sql_query(state: NLState):
     question = state['question']
     schema = state['schema']
@@ -103,6 +129,8 @@ def generate_sql_query(state: NLState):
 
         Return only the SQL query. Do not include markdown formatting
         or explanations.
+
+        Business Rules: {BUSINESS_RULES}
     """
 
     response = llm.invoke(prompt)
@@ -208,6 +236,16 @@ def execute_sql(state: NLState):
             "error": ""
         }
 
+    except sqlite3.OperationalError as e:
+        if "interrupted" in str(e).lower():
+            return {
+                "error": "Query execution timed out"
+            }
+        
+        return {
+            "error": str(e)
+        }
+
     except sqlite3.Error as e:
         return {
             "error": str(e)
@@ -246,4 +284,22 @@ def generate_response(state: NLState):
 
     return {
         "response": response.answer,
+    }
+
+# HELPER
+
+def analyze_question(question):    
+    prompt = f"""
+        Your task is to classify if the user's question is ambigious or not and return the output in this format:
+        is_ambiguous: bool
+        clarification_question: str
+
+        question: {question}
+    """
+
+    response = structured_llm_ambigious.invoke(prompt)
+
+    return {
+        "is_ambiguous": response.is_ambiguous,
+        "clarification_question": response.clarification_question
     }

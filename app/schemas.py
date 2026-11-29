@@ -10,3 +10,7 @@ class CustomerResult(BaseModel):
 class AgentResponse(BaseModel):
     answer: str
     data: list[dict[str, Any]]
+
+class IsAmbiguous(BaseModel):
+    is_ambiguous: bool
+    clarification_question: str
