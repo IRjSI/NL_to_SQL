@@ -354,36 +354,73 @@ def generate_response(state: NLState):
         - Do not invent information.
         - If the results are empty, clearly say that no matching records were found.
         - If the results do not sufficiently answer the question, acknowledge that.
+        - The SQL query may use LIMIT and OFFSET to return a specific
+        ranked result. A single returned row does not mean only one
+        entity exists in the database.
+        - Treat the returned rows as the final result of the SQL query.
+        - Do not infer the total number of entities from the number
+        of returned rows.
     """
 
     response = structured_llm.invoke(prompt)
 
     return {
         "response": response.answer,
+        "messages": [
+            AIMessage(content=response.answer)
+        ]
     }
 
 # HELPER
 
 def analyze_question(question):    
+    
     prompt = f"""
-        Your task is to classify if the user's question is ambigious or not and return the output in this format:
-        is_ambiguous: bool
-        clarification_question: str
+        You are an ambiguity detection component in a Natural Language to SQL system.
 
-        question: {question}
+        Determine whether the user's question lacks information ESSENTIAL
+        to construct a meaningful SQL query.
 
-        Ambiguity detection rules:
-            1. Consider the original question and all previous clarifications.
-            2. Do not ask for information that the user has already provided.
-            3. Treat a clarification such as "quantity sold" as a valid criterion
-            for ranking products.
-            4. Treat yes/no answers as confirmation of the immediately preceding
-            clarification question.
-            5. Once the question has a clear entity, metric and intended operation,
-            classify it as unambiguous.
-            6. Do not repeatedly ask the user to confirm an interpretation that
-            they have already confirmed.
+        Question: {question}
+
+        Rules:
+
+        1. Do not ask for optional filters that the user did not request.
+        2. Do not assume a time period, location, category, or segment is required.
+        3. Questions asking for total counts of clearly identified entities
+        are always unambiguous.
+        4. Questions asking for sums, averages, minimums, or maximums of
+        clearly identified metrics are unambiguous.
+        5. Ranking questions are ambiguous only when the ranking criterion
+        cannot be inferred from the question or conversation.
+        6. Use the database schema to determine whether the requested
+        entity and metric are identifiable.
+        7. Consider previous clarifications when available.
+        8. Ask only for information essential to interpreting the request.
+        9. If a reasonable SQL query can be constructed, classify the
+        question as unambiguous.
+
+        Examples:
+
+        Question: How many total customers?
+        is_ambiguous: false
+
+        Question: How many orders do we have?
+        is_ambiguous: false
+
+        Question: What is the total revenue?
+        is_ambiguous: false
+
+        Question: Which product is best?
+        is_ambiguous: true
+        clarification_question: Which criterion should determine the best product?
+
+        Question: What is the second-best product based on sales?
+        is_ambiguous: false
+
+        Return the structured output only.
     """
+
 
     response = structured_llm_ambigious.invoke(prompt)
 

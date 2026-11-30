@@ -1,20 +1,39 @@
+from pprint import pprint
 from .graph import graph
 
+config = {
+    "configurable": {
+        "thread_id": "test-conversation-1"
+    }
+}
 
-result = graph.invoke({
-    "question": (
-        "Show all delivered orders, including order ID, customer name, order date, and total order value."
-    ),
-    "schema": "",
-    "sql_query": "",
-    "query_result": [],
-    "response": "",
-    "error": "",
-    "retry_count": 0
-})
+result = graph.invoke(
+    {
+        "question": "How many total customers?",
+        "schema": "",
+        "sql_query": "",
+        "query_result": [],
+        "messages": [],
+        "response": "",
+        "error": "",
+        "retry_count": 0,
+        "interpreted_question": "",
+        "clarification_question": "",
+        "clarification_answer": "",
+        "is_ambiguous": False
+    },
+    config=config
+)
 
-print(result["response"])
-print("Generated SQL:", result["sql_query"])
+pprint(result)
+
+print("\n--- DEBUG ---")
+print("Interpreted question:", result.get("interpreted_question"))
+print("Ambiguous:", result.get("is_ambiguous"))
+print("Clarification:", result.get("clarification_question"))
+print("SQL:", result.get("sql_query"))
+print("Response:", result.get("response"))
+print("Interrupt:", result.get("__interrupt__"))
 
 
 

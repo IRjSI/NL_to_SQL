@@ -10,13 +10,11 @@ class NLState(TypedDict):
     response: str
     interpreted_question: str
 
+    is_ambiguous: bool
     clarification_question: str
     clarification_answer: str
 
     messages: Annotated[list[BaseMessage], add_messages]
-    
-    is_ambiguous: bool
-    clarification_question: str
     
     retry_count: int
 
