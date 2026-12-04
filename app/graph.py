@@ -1,12 +1,21 @@
+import sqlite3
+
 from langgraph.graph import StateGraph, START, END
 from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.sqlite import SqliteSaver # type: ignore
 
 from .state import NLState
 from .nodes import retrieve_schema, agent
 from .tools import execute_sql
 
-checkpointer = InMemorySaver()
+checkpoint_conn = sqlite3.connect(
+    "database/querymind_checkpoints.sqlite",
+    check_same_thread=False
+)
+
+checkpointer = SqliteSaver(checkpoint_conn)
+checkpointer.setup()
 
 builder = StateGraph(NLState)
 

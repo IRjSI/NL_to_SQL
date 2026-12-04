@@ -1,15 +1,27 @@
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException # type: ignore
+from fastapi.middleware.cors import CORSMiddleware # type: ignore
 from langchain_core.messages import HumanMessage
 
 from .schemas import ChatRequest, ChatResponse
 from app.graph import graph
+from app.conversations import initialize_db
+
+initialize_db()
 
 app = FastAPI(
     title="QueryMind API",
     description="Conversational Natural Language to SQL Agent",
     version="1.0.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 @app.get("/health")

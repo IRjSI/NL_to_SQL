@@ -1,122 +1,229 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useState, useRef, useEffect } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+const API_URL = "http://127.0.0.1:8000";
 
 function App() {
-  const [count, setCount] = useState(0)
+  const [messages, setMessages] = useState([
+    {
+      role: "assistant",
+      content: "Hello! I'm QueryMind. Ask me anything about your database."
+    }
+  ]);
+
+  const [input, setInput] = useState("");
+  const [conversationId, setConversationId] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const messagesEndRef = useRef(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({
+      behavior: "smooth"
+    });
+  }, [messages, loading]);
+
+  async function handleSend(e) {
+    e.preventDefault();
+
+    const question = input.trim();
+
+    if (!question || loading) return;
+
+    setMessages(prev => [
+      ...prev,
+      { role: "user", content: question }
+    ]);
+
+    setInput("");
+    setLoading(true);
+
+    try {
+      const response = await fetch(`${API_URL}/chat`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          message: question,
+          conversation_id: conversationId
+        })
+      });
+
+      if (!response.ok) {
+        throw new Error("Something went wrong with the API.");
+      }
+
+      const data = await response.json();
+
+      console.log("RAW API RESPONSE:", data.response);
+
+      setConversationId(data.conversation_id);
+
+      setMessages(prev => [
+        ...prev,
+        {
+          role: "assistant",
+          content: data.response
+        }
+      ]);
+
+    } catch (error) {
+      setMessages(prev => [
+        ...prev,
+        {
+          role: "assistant",
+          content: `Error: ${error.message}`
+        }
+      ]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function handleNewChat() {
+    setMessages([
+      {
+        role: "assistant",
+        content: "Hello! I'm QueryMind. Ask me anything about your database."
+      }
+    ]);
+
+    setConversationId(null);
+    setInput("");
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+    <div className="h-screen bg-[#0b0d12] text-white flex flex-col overflow-hidden">
+
+      {/* Header */}
+      <header className="border-b border-white/10 px-6 py-4">
+        <div className="max-w-4xl mx-auto flex items-center justify-between">
+
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">
+              Query<span className="text-blue-400">Mind</span>
+            </h1>
+            <p className="text-xs text-gray-500">
+              Conversational SQL Assistant
+            </p>
+          </div>
+
+          <button
+            onClick={handleNewChat}
+            className="text-sm px-4 py-2 rounded-lg border border-white/10 hover:bg-white/10 transition"
+          >
+            + New Chat
+          </button>
+
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
+      </header>
+
+      {/* Chat messages */}
+      <main className="flex-1 min-h-0 w-full overflow-y-auto">
+        <div className="max-w-5xl mx-auto px-6 py-8">
+
+          {messages.map((message, index) => (
+            <div
+              key={index}
+              className={`flex ${
+                message.role === "user"
+                  ? "justify-end"
+                  : "justify-start"
+              } m-5`}
+            >
+
+              <div
+                className={`max-w-[85%] rounded-2xl px-5 py-3 ${
+                  message.role === "user"
+                    ? "bg-blue-600 text-white"
+                    : "bg-[#181c25] border border-white/5 text-gray-200"
+                }`}
+              >
+
+                <div className="text-sm leading-7 wrap-break-word">
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={{
+                      table: ({ children }) => (
+                        <div className="overflow-x-auto my-4">
+                          <table className="w-full text-left border-collapse">
+                            {children}
+                          </table>
+                        </div>
+                      ),
+                      th: ({ children }) => (
+                        <th className="border-b border-white/20 px-3 py-2 font-semibold">
+                          {children}
+                        </th>
+                      ),
+                      td: ({ children }) => (
+                        <td className="border-b border-white/10 px-3 py-2">
+                          {children}
+                        </td>
+                      ),
+                      code: ({ children }) => (
+                        <code className="bg-black/30 rounded px-1.5 py-0.5 text-blue-300">
+                          {children}
+                        </code>
+                      )
+                    }}
+                  >
+                    {message.content}
+                  </ReactMarkdown>
+                </div>
+              </div>
+
+            </div>
+          ))}
+
+          {loading && (
+            <div className="flex justify-start">
+              <div className="bg-[#181c25] rounded-2xl px-5 py-3 text-sm text-gray-400">
+                QueryMind is thinking...
+              </div>
+            </div>
+          )}
+
+          <div ref={messagesEndRef} />
+
         </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
+      </main>
+
+      {/* Input */}
+      <footer className="shrink-0 border-t border-white/10 px-4 py-5 bg-[#0b0d12]">
+        <form
+          onSubmit={handleSend}
+          className="max-w-4xl mx-auto flex gap-3"
         >
-          Count is {count}
-        </button>
-      </section>
 
-      <div className="ticks"></div>
+          <input
+            type="text"
+            value={input}
+            onChange={e => setInput(e.target.value)}
+            placeholder="Ask something about your database..."
+            disabled={loading}
+            className="flex-1 bg-[#181c25] border border-white/10 rounded-xl px-5 py-3 text-sm outline-none focus:border-blue-500 transition disabled:opacity-50"
+          />
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+          <button
+            type="submit"
+            disabled={loading || !input.trim()}
+            className="bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed px-6 rounded-xl text-sm font-medium transition"
+          >
+            Send
+          </button>
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+        </form>
+
+        <p className="text-center text-xs text-gray-600 mt-3">
+          QueryMind can make mistakes. Verify important results.
+        </p>
+      </footer>
+
+    </div>
+  );
 }
 
-export default App
+export default App;
