@@ -8,14 +8,8 @@ class NLState(TypedDict):
     sql_query: str
     query_result: list[dict]
     response: str
-    interpreted_question: str
-
-    is_ambiguous: bool
+    error: str
+    retry_count: int
     clarification_question: str
     clarification_answer: str
-
     messages: Annotated[list[BaseMessage], add_messages]
-    
-    retry_count: int
-
-    error: str

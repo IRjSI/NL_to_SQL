@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Literal
 from pydantic import BaseModel
 
 class CustomerResult(BaseModel):
@@ -7,11 +7,10 @@ class CustomerResult(BaseModel):
     email: str
     total_spent: float
 
+class AgentDecision(BaseModel):
+    action: Literal["clarify", "query"]
+    message: str
+    sql_query: str
+
 class AgentResponse(BaseModel):
     answer: str
-    data: list[dict[str, Any]]
-
-class IsAmbiguous(BaseModel):
-    is_ambiguous: bool
-    clarification_question: str
-    interpreted_question: str
