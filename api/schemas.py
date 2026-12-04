@@ -10,3 +10,21 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     conversation_id: str
     response: str
+
+
+class ConversationSummary(BaseModel):
+    id: str
+    title: str
+    created_at: str
+    updated_at: str
+
+
+class MessageItem(BaseModel):
+    role: str
+    content: str
+
+
+class ConversationDetail(BaseModel):
+    id: str
+    title: str
+    messages: list[MessageItem]

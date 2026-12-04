@@ -71,3 +71,33 @@ def update_conversation(conversation_id, title=None):
 
     conn.commit()
     conn.close()
+
+
+def get_conversation(conversation_id):
+    conn = get_connection()
+
+    row = conn.execute("""
+        SELECT id, title, created_at, updated_at
+        FROM conversations
+        WHERE id = ?
+    """, (conversation_id,)).fetchone()
+
+    conn.close()
+
+    return dict(row) if row else None
+
+
+def touch_conversation(conversation_id):
+    conn = get_connection()
+
+    conn.execute("""
+        UPDATE conversations
+        SET updated_at = ?
+        WHERE id = ?
+    """, (
+        datetime.now(timezone.utc).isoformat(),
+        conversation_id
+    ))
+
+    conn.commit()
+    conn.close()
