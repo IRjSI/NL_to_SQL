@@ -11,5 +11,4 @@ class NLState(TypedDict):
     error: str
     retry_count: int
     clarification_question: str
-    clarification_answer: str
     messages: Annotated[list[BaseMessage], add_messages]

@@ -1,7 +1,6 @@
 from uuid import uuid4
-from fastapi import FastAPI, HTTPException # type: ignore
 
-from langgraph.types import Command
+from fastapi import FastAPI, HTTPException # type: ignore
 from langchain_core.messages import HumanMessage
 
 from .schemas import ChatRequest, ChatResponse
@@ -31,53 +30,27 @@ def chat(request: ChatRequest):
     }
 
     try:
-        snapshot = graph.get_state(config)
-
-        is_interrupted = (
-            any(task.interrupts for task in snapshot.tasks)
-            if snapshot.tasks else False
+        result = graph.invoke(
+            {
+                "question": request.message,
+                "messages": [
+                    HumanMessage(content=request.message)
+                ]
+            },
+            config=config
         )
 
-        if is_interrupted:
-            result = graph.invoke(
-                Command(resume=request.message),
-                config=config
-            )
-        else:
-            result = graph.invoke(
-                {
-                    "question": request.message,
-                    "schema": "",
-                    "sql_query": "",
-                    "query_result": [],
-                    "response": "",
-                    "error": "",
-                    "retry_count": 0,
-                    "is_ambiguous": False,
-                    "clarification_question": "",
-                    "clarification_answer": "",
-                    "interpreted_question": "",
-                    "messages": [HumanMessage(content=request.message)]
-                },
-                config=config
-            )
+        # Find the latest assistant response
+        response = ""
 
-        # requested clarification?
-        interrupts = result.get("__interrupt__", [])
-
-        if interrupts:
-            return ChatResponse(
-                conversation_id=conversation_id,
-                clarification_required=True,
-                clarification_question=interrupts[0].value["question"]
-            )
+        for message in reversed(result["messages"]):
+            if message.type == "ai" and not message.tool_calls:
+                response = message.content
+                break
 
         return ChatResponse(
             conversation_id=conversation_id,
-            response=result.get("response"),
-            clarification_required=False,
-            sql_query=result.get("sql_query"),
-            query_result=result.get("query_result")
+            response=response
         )
 
     except Exception as e:

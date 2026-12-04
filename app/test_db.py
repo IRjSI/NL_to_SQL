@@ -1,60 +1,49 @@
-from pprint import pprint
+
+from langchain_core.messages import HumanMessage
 from .graph import graph
 
-config = {
-    "configurable": {
-        "thread_id": "test-conversation-1"
+
+def main():
+
+    config = {
+        "configurable": {
+            "thread_id": "querymind-test-004"
+        }
     }
-}
 
-result = graph.invoke(
-    {
-        "question": "How many total customers?",
-        "schema": "",
-        "sql_query": "",
-        "query_result": [],
-        "messages": [],
-        "response": "",
-        "error": "",
-        "retry_count": 0,
-        "interpreted_question": "",
-        "clarification_question": "",
-        "clarification_answer": "",
-        "is_ambiguous": False
-    },
-    config=config
-)
+    print("QueryMind is ready. Type 'exit' to quit.")
 
-pprint(result)
+    while True:
 
-print("\n--- DEBUG ---")
-print("Interpreted question:", result.get("interpreted_question"))
-print("Ambiguous:", result.get("is_ambiguous"))
-print("Clarification:", result.get("clarification_question"))
-print("SQL:", result.get("sql_query"))
-print("Response:", result.get("response"))
-print("Interrupt:", result.get("__interrupt__"))
+        question = input("\nYou: ").strip()
+
+        if question.lower() == "exit":
+            print("Conversation ended.")
+            break
+
+        if not question:
+            continue
+
+        try:
+            result = graph.invoke(
+                {
+                    "question": question,
+                    "messages": [
+                        HumanMessage(content=question)
+                    ]
+                },
+                config=config
+            )
+
+            # Find the latest assistant response
+            for message in reversed(result["messages"]):
+                if message.type == "ai" and not message.tool_calls:
+                    print(f"\nQueryMind: {message.content}")
+                    break
+
+        except Exception as e:
+            print(f"\nError: {e}")
 
 
-
-
-
-
-# from .database import get_connection
-
-# conn = get_connection()
-
-# cursor = conn.cursor()
-# cursor.execute("SELECT SUM(oi.unit_price * oi.quantity) AS total_revenue FROM order_items oi JOIN orders o ON oi.order_id = o.id WHERE o.status != 'cancelled';")
-
-# columns = [description[0] for description in cursor.description]
-
-# # Fetch results here
-# results = cursor.fetchall()
-
-# formatted_results = [
-#     dict(zip(columns, row))
-#     for row in results
-# ]
-
-# print(formatted_results)
+if __name__ == "__main__":
+    main()

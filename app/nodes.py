@@ -9,12 +9,13 @@ from sqlglot.errors import ParseError # type: ignore
 
 from dotenv import load_dotenv
 from langchain_groq import ChatGroq # type: ignore
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.types import interrupt
 
 from .state import NLState
 from .database import get_connection
 from .schemas import AgentDecision
+from .tools import execute_sql
 
 load_dotenv()
 
@@ -25,11 +26,7 @@ llm = ChatGroq(
     temperature=0
 )
 
-agent_llm = llm.with_structured_output(
-    AgentDecision,
-    method="json_schema",
-    strict=True
-)
+llm_with_tools = llm.bind_tools([execute_sql])
 
 
 BUSINESS_RULES = """
@@ -41,18 +38,6 @@ BUSINESS_RULES = """
 6. Use COALESCE for potentially NULL aggregate results.
 7. Do not assume a currency symbol.
 """
-
-
-ALLOWED_TABLES = {
-    "customers",
-    "orders",
-    "products",
-    "order_items"
-}
-
-MAX_RETRIES = 2
-MAX_ROWS = 100
-TIMEOUT_SECONDS = 5
 
 
 # -------------------- 1. RETRIEVE DATABASE SCHEMA --------------------
@@ -107,228 +92,65 @@ def retrieve_schema(state: NLState):
     finally:
         conn.close()
 
+    return {
+        "schema": json.dumps(schema, indent=2)
+    }
+
 
 # -------------------- 2. AGENT --------------------
 
 def agent(state: NLState):
-    question = state["question"]
-    schema = state["schema"]
-    messages = state.get("messages", [])
-    error = state.get("error", "")
-    retry_count = state.get("retry_count", 0)
+    system_prompt = f"""
+        You are QueryMind, a conversational data analyst.
 
-    history = "\n".join(
-        f"{message.type}: {message.content}"
-        for message in messages
-    )
-
-    prompt = f"""
-        You are a conversational Natural Language to SQL agent.
-
-        Your task is to understand the user's request and decide
-        whether to ask for clarification or generate SQL.
+        You can answer questions about the e-commerce database
+        using the execute_sql tool.
 
         DATABASE SCHEMA:
-        {schema}
-
-        CONVERSATION HISTORY:
-        {history}
-
-        LATEST USER REQUEST:
-        {question}
+        {state["schema"]}
 
         BUSINESS RULES:
         {BUSINESS_RULES}
 
-        PREVIOUS SQL ERROR:
-        {error}
-
-        RETRY COUNT:
-        {retry_count}
-
         INSTRUCTIONS:
 
-        1. Understand the user's intent using the conversation history.
-        2. Resolve references such as "it", "that product",
-        "second best", and other follow-up expressions.
-        3. Ask for clarification only when essential information
-        is genuinely missing.
-        4. Do not ask for optional filters or unnecessary details.
-        5. If the request is clear, generate a fresh SQLite query.
-        6. Generate read-only SELECT queries only.
-        7. Use only tables and columns present in the schema.
-        8. If a previous SQL error exists, correct the query.
-        9. Do not invent database values or query results.
+        1. Understand the user's request using the entire conversation history.
+        2. Resolve follow-up references using previous messages.
+        3. Ask for clarification when essential information is missing.
+        4. Do not ask unnecessary questions.
+        5. Generate SQL when database information is required.
+        6. Use execute_sql to retrieve database information.
+        7. Never invent database results.
+        8. Inspect tool results before answering.
+        9. You may call execute_sql multiple times if necessary.
+        10. If a query fails, inspect the error and try to correct it.
+        11. Give concise, natural answers.
+        12. Never claim that data is missing merely because a query
+            intentionally returned a limited number of rows.
 
-        DECISION:
+        SQL SAFETY:
+        - Only use read-only SELECT queries.
+        - Use only the tables and columns in the supplied schema.
+        - Follow the business rules.
+        - Do not attempt database modifications.
 
-        - If clarification is necessary:
-        action = "clarify"
-        message = your clarification question
-        sql_query = ""
-
-        - If the request is clear:
-        action = "query"
-        message = ""
-        sql_query = your SQL query
-
-        Return the structured decision.
+        You are responsible for the entire conversation.
+        Do not expose internal SQL or tool execution details unless asked.
     """
 
-    decision = agent_llm.invoke(prompt)
+    messages = [
+        SystemMessage(content=system_prompt),
+        *state["messages"]
+    ]
 
-    if decision.action == "clarify":
-
-        return {
-            "clarification_question": decision.message,
-            "error": ""
-        }
+    response = llm_with_tools.invoke(messages)
 
     return {
-        "sql_query": decision.sql_query,
-        "clarification_question": "",
-        "error": ""
+        "messages": [response]
     }
 
 
-# -------------------- 3. ASK FOR CLARIFICATION --------------------
-
-def ask_clarification(state: NLState):
-    question = state["clarification_question"]
-
-    answer = interrupt({
-        "question": question
-    })
-
-    return {
-        "messages": [
-            AIMessage(content=question),
-            HumanMessage(content=answer)
-        ],
-        "clarification_answer": answer,
-        "clarification_question": ""
-    }
-
-
-# -------------------- 4. VALIDATE SQL --------------------
-
-def validate_sql(sql_query: str):
-
-    try:
-        parsed = sqlglot.parse(sql_query, read="sqlite")
-
-        if len(parsed) != 1 or parsed[0] is None:
-            return "Exactly one SQL statement is required"
-
-        query = parsed[0]
-
-        if query.key != "select":
-            return "Only SELECT queries are allowed"
-
-        for table in query.find_all(exp.Table):
-
-            if table.db or table.catalog:
-                return "Qualified table access is not allowed"
-
-        ctes = {
-            cte.alias_or_name.lower()
-            for cte in query.find_all(exp.CTE)
-        }
-
-        tables = {
-            table.name.lower()
-            for table in query.find_all(exp.Table)
-            if table.name.lower() not in ctes
-        }
-
-        if not tables.issubset(ALLOWED_TABLES):
-            return "Table access denied"
-
-        return ""
-
-    except ParseError:
-        return "Invalid SQL syntax"
-
-
-# -------------------- 5. VALIDATE AND EXECUTE SQL --------------------
-
-def validate_and_execute(state: NLState):
-    sql_query = state["sql_query"]
-
-    error = validate_sql(sql_query)
-
-    if error:
-        return {
-            "error": error,
-            "retry_count": state.get("retry_count", 0) + 1
-        }
-
-    conn = sqlite3.connect(
-        "file:database/shop.db?mode=ro",
-        uri=True
-    )
-
-    start_time = time.monotonic()
-
-    def progress_handler():
-        return int(
-            time.monotonic() - start_time > TIMEOUT_SECONDS
-        )
-
-    conn.set_progress_handler(progress_handler, 1000)
-
-    try:
-        cursor = conn.cursor()
-        cursor.execute(sql_query)
-
-        if cursor.description is None:
-            return {
-                "error": "Query returned no result columns",
-                "retry_count": state.get("retry_count", 0) + 1
-            }
-
-        columns = [
-            description[0]
-            for description in cursor.description
-        ]
-
-        results = cursor.fetchmany(MAX_ROWS)
-
-        formatted_results = [
-            dict(zip(columns, row))
-            for row in results
-        ]
-
-        return {
-            "query_result": formatted_results,
-            "error": "",
-            "retry_count": 0
-        }
-
-    except sqlite3.OperationalError as e:
-
-        if "interrupted" in str(e).lower():
-            error = "Query execution timed out"
-        else:
-            error = str(e)
-
-        return {
-            "error": error,
-            "retry_count": state.get("retry_count", 0) + 1
-        }
-
-    except sqlite3.Error as e:
-
-        return {
-            "error": str(e),
-            "retry_count": state.get("retry_count", 0) + 1
-        }
-
-    finally:
-        conn.close()
-
-
-# -------------------- 6. GENERATE NATURAL LANGUAGE RESPONSE --------------------
+# -------------------- 3. GENERATE NATURAL LANGUAGE RESPONSE --------------------
 
 def generate_response(state: NLState):
 
