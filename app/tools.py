@@ -7,15 +7,28 @@ from sqlglot.errors import ParseError # type: ignore
 from langchain_core.tools import tool
 
 
-ALLOWED_TABLES = {
-    "customers",
-    "orders",
-    "products",
-    "order_items"
-}
-
 MAX_ROWS = 100
 TIMEOUT_SECONDS = 5
+
+
+def get_allowed_tables():
+    conn = sqlite3.connect(
+        "file:database/shop.db?mode=ro",
+        uri=True
+    )
+
+    try:
+        cursor = conn.execute("""
+            SELECT name
+            FROM sqlite_master
+            WHERE type = 'table'
+            AND name NOT LIKE 'sqlite_%'
+        """)
+
+        return {row[0].lower() for row in cursor.fetchall()}
+
+    finally:
+        conn.close()
 
 
 def validate_sql(sql_query: str) -> str:
@@ -47,7 +60,7 @@ def validate_sql(sql_query: str) -> str:
             if table.name.lower() not in ctes
         }
 
-        if not tables.issubset(ALLOWED_TABLES):
+        if not tables.issubset(get_allowed_tables()):
             return "Table access denied."
 
         return ""
